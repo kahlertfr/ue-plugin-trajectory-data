@@ -10,6 +10,8 @@
 #include "DatasetVisualizationActor.generated.h"
 
 class UBoxComponent;
+class ADatasetVisualizationActor;
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnConfigureDatasetVisualizationLimit, ADatasetVisualizationActor*, int32&);
 
 /**
  * Actor for visualizing trajectory datasets in Niagara using built-in Position Array NDI
@@ -45,6 +47,8 @@ class TRAJECTORYDATA_API ADatasetVisualizationActor : public AActor
 	GENERATED_BODY()
 
 public:
+    /** Native presentation owners can adjust the overview budget immediately before binding. */
+    static FOnConfigureDatasetVisualizationLimit OnConfigureTrajectoryLimit;
 	ADatasetVisualizationActor();
 
 protected:

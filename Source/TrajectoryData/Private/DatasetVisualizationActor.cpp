@@ -13,9 +13,7 @@
 
 namespace
 {
-	// Requirement: visualization load-and-bind should use at most 250 trajectories.
 	constexpr int32 DefaultMaxVisualizationTrajectories = 250;
-
 	FBox DatasetDisplayBounds(const FBox& Samples, const FBox& MetadataBounds, const FMatrix& Matrix)
 	{
 		if (!Samples.IsValid) return FBox(ForceInit);
@@ -119,6 +117,8 @@ void ADatasetVisualizationActor::EndPlay(const EEndPlayReason::Type EndPlayReaso
 	Super::EndPlay(EndPlayReason);
 }
 
+FOnConfigureDatasetVisualizationLimit ADatasetVisualizationActor::OnConfigureTrajectoryLimit;
+
 bool ADatasetVisualizationActor::LoadAndBindDataset(int32 DatasetIndex)
 {
 	return LoadAndBindDatasetWithTrajectoryCap(DatasetIndex, DefaultMaxVisualizationTrajectories);
@@ -126,6 +126,7 @@ bool ADatasetVisualizationActor::LoadAndBindDataset(int32 DatasetIndex)
 
 bool ADatasetVisualizationActor::LoadAndBindDatasetWithTrajectoryCap(int32 DatasetIndex, int32 MaxTrajectories)
 {
+    OnConfigureTrajectoryLimit.Broadcast(this, MaxTrajectories);
 	const auto& LoadedDatasets = UTrajectoryDataLoader::Get()->GetLoadedDatasets();
 	if (!LoadedDatasets.IsValidIndex(DatasetIndex)) return false;
 	const FTrajectoryDatasetInfo RequestedDataset = LoadedDatasets[DatasetIndex].DatasetInfo;
@@ -198,6 +199,7 @@ void ADatasetVisualizationActor::LoadAndBindDatasetAsync(int32 DatasetIndex, TFu
 
 void ADatasetVisualizationActor::LoadAndBindDatasetWithTrajectoryCapAsync(int32 DatasetIndex, int32 MaxTrajectories, TFunction<void(bool)> OnComplete)
 {
+    OnConfigureTrajectoryLimit.Broadcast(this, MaxTrajectories);
 	const auto& LoadedDatasets = UTrajectoryDataLoader::Get()->GetLoadedDatasets();
 	if (!LoadedDatasets.IsValidIndex(DatasetIndex)) { OnComplete(false); return; }
 	const FTrajectoryDatasetInfo RequestedDataset = LoadedDatasets[DatasetIndex].DatasetInfo;
