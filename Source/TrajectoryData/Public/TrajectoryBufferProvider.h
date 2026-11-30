@@ -87,15 +87,14 @@ struct TRAJECTORYDATA_API FTrajectoryBufferInfo
  * THREADING MODEL:
  * - Initialize() is called on the GAME THREAD and stores data in CPUPositionData
  * - ENQUEUE_RENDER_COMMAND queues InitResource() to run on the RENDER THREAD
- * - InitResource() runs on the RENDER THREAD and uploads CPUPositionData to GPU
- * - CPUPositionData must not be modified on the game thread after Initialize() is called
- * - This is safe because UpdateFromDataset() doesn't get called again until user requests it
+ * - Every queued upload owns an immutable snapshot independently of the game-thread view
+ * - Replacing or releasing CPUPositionData cannot invalidate a pending render upload
  * 
  * MEMORY FLOW:
  * 1. Game Thread: Array building/population in UpdateFromDataset()
  * 2. Game Thread: Initialize() stores or moves data to CPUPositionData
- * 3. Render Thread: InitResource() uploads CPUPositionData to GPU buffer
- * 4. Optional: ReleaseCPUData() can be called to free CPUPositionData after GPU upload
+ * 3. Render Thread: InitResource() uploads its retained snapshot to the GPU buffer
+ * 4. ReleaseCPUData() drops the game-thread view; the upload keeps data alive until consumed
  */
 class FTrajectoryPositionBufferResource : public FRenderResource
 {
@@ -128,21 +127,27 @@ public:
 	int32 GetNumElements() const { return NumElements; }
 
 	/** Get CPU position data */
-	const TArray<FVector3f>& GetCPUPositionData() const { return CPUPositionData; }
+	const TArray<FVector3f>& GetCPUPositionData() const
+	{
+		static const TArray<FVector3f> Empty;
+		return CPUPositionData.IsValid() ? *CPUPositionData : Empty;
+	}
 
 	/** 
-	 * Release CPU position data to save memory after GPU upload is complete
-	 * Call this after the GPU buffer is initialized to reduce memory footprint
+	 * Drop game-thread position data. Safe even when GPU upload is still queued.
 	 */
-	void ReleaseCPUData() { CPUPositionData.Empty(); }
+	void ReleaseCPUData() { CPUPositionData.Reset(); }
 
 	// FRenderResource interface
 	virtual void InitResource(FRHICommandListBase& RHICmdList) override;
 	virtual void ReleaseResource() override;
 
 private:
-	/** CPU copy of position data */
-	TArray<FVector3f> CPUPositionData;
+	/** Game-thread view; queued render uploads retain their own immutable shared snapshot. */
+	TSharedPtr<const TArray<FVector3f>, ESPMode::ThreadSafe> CPUPositionData;
+	/** Render-thread-only data for the current resource initialization. */
+	TSharedPtr<const TArray<FVector3f>, ESPMode::ThreadSafe> RenderPositionData;
+	void QueueUpload(TSharedRef<const TArray<FVector3f>, ESPMode::ThreadSafe> Snapshot);
 
 	/** GPU structured buffer */
 	FBufferRHIRef StructuredBuffer;

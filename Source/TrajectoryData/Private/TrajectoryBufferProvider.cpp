@@ -100,49 +100,33 @@ namespace
 
 void FTrajectoryPositionBufferResource::Initialize(const TArray<FVector3f>& PositionData)
 {
-	// Store data on game thread before passing to render thread
-	// This is safe because we're copying the data
-	CPUPositionData = PositionData;
-	NumElements = PositionData.Num();
-
-	// Capture data size for render thread (CPUPositionData will be accessed on render thread)
-	// The actual data copy to GPU happens on the render thread in InitResource()
-	ENQUEUE_RENDER_COMMAND(UpdateTrajectoryPositionBuffer)(
-		[this](FRHICommandListImmediate& RHICmdList)
-		{
-			if (IsInitialized())
-			{
-				ReleaseResource();
-			}
-			InitResource(RHICmdList);
-		});
+    TArray<FVector3f> Copy = PositionData;
+    Initialize(MoveTemp(Copy));
 }
 
 void FTrajectoryPositionBufferResource::Initialize(TArray<FVector3f>&& PositionData)
 {
-	// Move data on game thread - this transfers ownership to CPUPositionData
-	// Safe because the moved-from array is no longer used by the caller
-	CPUPositionData = MoveTemp(PositionData);
-	NumElements = CPUPositionData.Num();
-
-	// Queue GPU upload on render thread
-	// CPUPositionData is owned by this object and won't be modified on game thread after this point
-	ENQUEUE_RENDER_COMMAND(UpdateTrajectoryPositionBuffer)(
-		[this](FRHICommandListImmediate& RHICmdList)
-		{
-			if (IsInitialized())
-			{
-				ReleaseResource();
-			}
-			InitResource(RHICmdList);
-		});
+    CPUPositionData = MakeShared<TArray<FVector3f>, ESPMode::ThreadSafe>(MoveTemp(PositionData));
+    NumElements = CPUPositionData->Num();
+    QueueUpload(CPUPositionData.ToSharedRef());
 }
 
+void FTrajectoryPositionBufferResource::QueueUpload(TSharedRef<const TArray<FVector3f>, ESPMode::ThreadSafe> Snapshot)
+{
+    ENQUEUE_RENDER_COMMAND(UpdateTrajectoryPositionBuffer)(
+        [this, Snapshot = MoveTemp(Snapshot)](FRHICommandListImmediate& RHICmdList)
+        {
+            if (IsInitialized()) ReleaseResource();
+            RenderPositionData = Snapshot;
+            InitResource(RHICmdList);
+            RenderPositionData.Reset();
+        });
+}
 void FTrajectoryPositionBufferResource::InitResource(FRHICommandListBase& RHICmdList)
 {
 	FRenderResource::InitResource(RHICmdList);
 
-	if (NumElements == 0)
+	if (!RenderPositionData.IsValid() || RenderPositionData->IsEmpty())
 	{
 		return;
 	}
@@ -151,7 +135,7 @@ void FTrajectoryPositionBufferResource::InitResource(FRHICommandListBase& RHICmd
 	FRHIResourceCreateInfo CreateInfo(TEXT("TrajectoryPositionBuffer"));
 	
 	const uint32 ElementSize = sizeof(FVector3f);
-	const uint32 BufferSize = NumElements * ElementSize;
+	const uint32 BufferSize = RenderPositionData->Num() * ElementSize;
 
 	StructuredBuffer = RHICmdList.CreateStructuredBuffer(
 		ElementSize,
@@ -164,10 +148,10 @@ void FTrajectoryPositionBufferResource::InitResource(FRHICommandListBase& RHICmd
 	BufferSRV = RHICmdList.CreateShaderResourceView(StructuredBuffer);
 
 	// Upload data to GPU
-	if (CPUPositionData.Num() > 0)
+	if (RenderPositionData->Num() > 0)
 	{
 		void* BufferData = RHICmdList.LockBuffer(StructuredBuffer, 0, BufferSize, RLM_WriteOnly);
-		FMemory::Memcpy(BufferData, CPUPositionData.GetData(), BufferSize);
+		FMemory::Memcpy(BufferData, RenderPositionData->GetData(), BufferSize);
 		RHICmdList.UnlockBuffer(StructuredBuffer);
 	}
 }
@@ -282,7 +266,6 @@ bool UTrajectoryBufferProvider::UpdateFromDataset(int32 DatasetIndex)
 	// After this call, we don't modify PositionData or the buffer resource data on game thread
 	if (PositionBufferResource)
 	{
-		PositionBufferResource->InitializeResource();
 		PositionBufferResource->Initialize(MoveTemp(PositionData));
 	}
 
@@ -369,7 +352,6 @@ bool UTrajectoryBufferProvider::UpdateFromDatasetWithTrajectoryCap(int32 Dataset
 
 	if (PositionBufferResource)
 	{
-		PositionBufferResource->InitializeResource();
 		PositionBufferResource->Initialize(MoveTemp(PositionData));
 	}
 
@@ -625,7 +607,6 @@ void UTrajectoryBufferProvider::UpdateFromDatasetWithTrajectoryCapAsync(int32 Da
 			// Initialise GPU buffer
 			if (WeakThis->PositionBufferResource)
 			{
-				WeakThis->PositionBufferResource->InitializeResource();
 				WeakThis->PositionBufferResource->Initialize(MoveTemp(Positions));
 			}
 
@@ -641,14 +622,6 @@ void UTrajectoryBufferProvider::UpdateFromDatasetWithTrajectoryCapAsync(int32 Da
 // Initialize the resource
 void FTrajectoryPositionBufferResource::InitializeResource()
 {
-	// Initialize the resource object on the render thread
-	ENQUEUE_RENDER_COMMAND(InitTrajectoryPositionBuffer)(
-		[this](FRHICommandListImmediate& RHICmdList)
-		{
-			if (IsInitialized())
-			{
-				ReleaseResource();
-			}
-			InitResource(RHICmdList);
-		});
+    // Retain the same snapshot semantics for explicit initialization callers.
+    if (CPUPositionData.IsValid()) QueueUpload(CPUPositionData.ToSharedRef());
 }

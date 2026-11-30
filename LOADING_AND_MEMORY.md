@@ -1,5 +1,12 @@
 # Trajectory Data Loading and Memory Management
 
+Position-buffer upload lifetime (2026-11-30): each queued render upload retains
+an immutable shared snapshot. Releasing the game-thread position copy for Niagara
+NDI binding, or replacing the dataset before rendering catches up, cannot free or
+resize a pending upload's storage. Empty pre-upload initialization is no longer
+queued by the buffer provider. `TrajectoryData.Visualization.PositionUploadSnapshot`
+delays rendering and reads the GPU buffer back to verify both queued generations.
+
 Complete guide for loading trajectory data and managing memory efficiently in Unreal Engine.
 
 ## Table of Contents
